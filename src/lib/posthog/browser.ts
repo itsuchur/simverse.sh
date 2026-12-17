@@ -26,7 +26,6 @@ export function initPosthog() {
     person_profiles: "identified_only",
     capture_pageview: false,
     persistence: "localStorage",
-    disable_session_recording: true,
     autocapture: true,
   });
   initialized = true;
