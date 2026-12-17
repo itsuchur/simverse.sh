@@ -51,7 +51,7 @@ try {
     "127.0.0.1::5432",
     "-e",
     "POSTGRES_PASSWORD=local-test-only",
-    "postgres:18.6",
+    "postgres:18.7",
   ]);
   for (let attempt = 0; ; attempt++) {
     try {

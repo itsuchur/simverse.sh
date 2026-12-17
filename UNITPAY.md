@@ -37,4 +37,4 @@ A successful API result completes the durable refund and order. A timeout, ambig
 
 ## Verification
 
-Run `bun run check` for ESLint, route/type generation, TypeScript and the Bun test suite. CI runs this same command on pushes and pull requests, with Bun 1.4.4 and actions pinned to commit SHAs. Unitpay tests use mocked HTTP responses; no live payment or refund is made.
+Run `bun run check` for ESLint, route/type generation, TypeScript and the Bun test suite. CI runs this same command on pushes and pull requests, with Bun 1.4.5 and actions pinned to commit SHAs. Unitpay tests use mocked HTTP responses; no live payment or refund is made.
