@@ -1,3 +1,6 @@
+// Starts Sentry before any job can throw.
+import "./sentry";
+
 import { recoverPendingOrders } from "~/server/orders/fulfill";
 import { reconcilePendingPayments } from "~/server/orders/payment-reconciliation";
 import { Cron } from "croner";

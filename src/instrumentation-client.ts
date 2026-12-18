@@ -3,9 +3,10 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { SENTRY_DSN } from "~/lib/sentry-dsn";
 
 Sentry.init({
-  dsn: "https://86a03984f55a8270248c230149b1f214@o4508678555041792.ingest.de.sentry.io/4511881817423952",
+  dsn: SENTRY_DSN,
 
   // Add optional integrations for additional features
   integrations: [Sentry.replayIntegration()],

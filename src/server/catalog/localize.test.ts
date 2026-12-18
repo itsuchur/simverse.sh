@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import {
   buildRussianName,
+  labelRuFromCache,
   withRussianNames,
   type RussianNameParts,
 } from "~/server/catalog/localize";
@@ -41,6 +42,41 @@ describe("buildRussianName", () => {
         "Испания",
       ),
     ).toBe("Испания — 3 ГБ, 30 дней, далее 1 Мбит/с (IIJ)");
+  });
+});
+
+describe("labelRuFromCache", () => {
+  const labels = {
+    Africa: "Африка",
+    "Asia (12 areas)": "Азия (12 направлений)",
+    "AUKUS(3 countries)": "AUKUS (3 страны)",
+  };
+
+  test("returns an exact cached label", () => {
+    expect(labelRuFromCache("Africa", labels)).toBe("Африка");
+  });
+
+  test("reuses the base region when only the count changed", () => {
+    expect(labelRuFromCache("Africa (21 areas)", labels)).toBe(
+      "Африка (21 направление)",
+    );
+    expect(labelRuFromCache("Africa (22 areas)", labels)).toBe(
+      "Африка (22 направления)",
+    );
+    expect(labelRuFromCache("Africa (30+ areas)", labels)).toBe(
+      "Африка (30+ направлений)",
+    );
+    expect(labelRuFromCache("Asia (7 areas)", labels)).toBe(
+      "Азия (7 направлений)",
+    );
+    expect(labelRuFromCache("AUKUS (4 countries)", labels)).toBe(
+      "AUKUS (4 страны)",
+    );
+  });
+
+  test("leaves unknown regions to the translator", () => {
+    expect(labelRuFromCache("Oceania (8 areas)", labels)).toBeUndefined();
+    expect(labelRuFromCache("Oceania", labels)).toBeUndefined();
   });
 });
 
@@ -102,6 +138,18 @@ describe("withRussianNames", () => {
     );
     expect(result[0]?.nameRu).toBe("Европа — 5 ГБ, 30 дней");
     expect(result[1]?.nameRu).toBeUndefined();
+  });
+
+  test("translates a region whose area count changed without OpenRouter", async () => {
+    delete process.env.OPENROUTER_KEY;
+    const translationFile = tempFile(
+      JSON.stringify({ labels: { Africa: "Африка" }, packages: {} }),
+    );
+    const result = await withRussianNames(
+      [{ packageCode: "AF", name: "Africa (21 areas) 1GB 7Days", location: "ZA,KE" }],
+      { translationFile, parse },
+    );
+    expect(result[0]?.nameRu).toBe("Африка (21 направление) — 1 ГБ, 7 дней");
   });
 
   test("invalidates cached translations when the supplier renames a package", async () => {

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { readFileSync, writeFileSync } from "node:fs";
+import * as Sentry from "@sentry/nextjs";
 
 /**
  * Russian package names, generated once per package and cached in a JSON file
@@ -47,7 +48,16 @@ export type LocalizeOptions<T> = {
 };
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-const OPENROUTER_MODEL = "google/gemini-2.5-flash";
+/** OpenRouter retires models; override with `OPENROUTER_MODEL` when it does. */
+const DEFAULT_OPENROUTER_MODEL = "google/gemini-3.8-flash";
+
+/** Compose passes an unset variable as "", which also means the default. */
+function openRouterModel(): string {
+  const configured = process.env.OPENROUTER_MODEL?.trim();
+  return configured !== undefined && configured.length > 0
+    ? configured
+    : DEFAULT_OPENROUTER_MODEL;
+}
 
 function readTranslationFile(path: string): TranslationFile {
   try {
@@ -116,6 +126,56 @@ export function buildRussianName(
   return `${labelRu} — ${tail}`;
 }
 
+function ruCountNoun(
+  count: number,
+  plus: boolean,
+  forms: [one: string, few: string, many: string],
+): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (plus) return forms[2];
+  if (mod10 === 1 && mod100 !== 11) return forms[0];
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return forms[1];
+  }
+  return forms[2];
+}
+
+/** "Africa (21 areas)" → base "Africa", count 21. */
+const LABEL_COUNT = /^(.+?)\s*\((\d+)(\+?)\s+(areas?|countr(?:y|ies))\)$/i;
+const RU_LABEL_COUNT = /\s*\(\d+\+?\s+(?:направлен\p{L}*|стран\p{L}*)\)/giu;
+
+/**
+ * Russian name of a region label from the cache. Suppliers change the count
+ * in labels such as "Africa (21 areas)"; when only the count is new, the base
+ * region is reused and the count is declined in Russian.
+ */
+export function labelRuFromCache(
+  label: string,
+  labels: Record<string, string>,
+): string | undefined {
+  if (labels[label]) return labels[label];
+  const match = LABEL_COUNT.exec(label);
+  if (!match) return undefined;
+  const [, base = "", digits = "", plus = "", noun = ""] = match;
+  const baseRu =
+    labels[base] ??
+    Object.entries(labels)
+      .find(([en]) => LABEL_COUNT.exec(en)?.[1] === base)?.[1]
+      .replace(RU_LABEL_COUNT, "")
+      .trim();
+  if (!baseRu) return undefined;
+  const count = Number(digits);
+  const word = ruCountNoun(
+    count,
+    plus === "+",
+    noun.toLowerCase().startsWith("area")
+      ? ["направление", "направления", "направлений"]
+      : ["страна", "страны", "стран"],
+  );
+  return `${baseRu} (${digits}${plus} ${word})`;
+}
+
 const SINGLE_COUNTRY_CODE = /^[A-Z]{2}$/;
 
 function countryLabelRu(location: string): string | null {
@@ -151,7 +211,7 @@ async function translateViaOpenRouter(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: OPENROUTER_MODEL,
+      model: openRouterModel(),
       response_format: { type: "json_object" },
       messages: [
         {
@@ -228,7 +288,7 @@ export async function withRussianNames<T extends LocalizablePackage>(
       needLlm.add(pkg.name);
     } else if (
       countryLabelRu(pkg.location) === null &&
-      !file.labels[parsed.label]
+      !labelRuFromCache(parsed.label, file.labels)
     ) {
       needLlm.add(parsed.label);
     }
@@ -243,6 +303,11 @@ export async function withRussianNames<T extends LocalizablePackage>(
       );
     } catch (error) {
       console.error("[localize] OpenRouter translation failed", error);
+      // Untranslated packages show English names on /ru until this is fixed.
+      Sentry.captureException(error, {
+        tags: { component: "localize" },
+        extra: { untranslated: [...needLlm].slice(0, 50) },
+      });
     }
   }
 
@@ -252,7 +317,9 @@ export async function withRussianNames<T extends LocalizablePackage>(
     if (!parsed) {
       ru = llmTranslations[pkg.name];
     } else {
-      let labelRu = countryLabelRu(pkg.location) ?? file.labels[parsed.label];
+      let labelRu =
+        countryLabelRu(pkg.location) ??
+        labelRuFromCache(parsed.label, file.labels);
       if (!labelRu) {
         labelRu = llmTranslations[parsed.label];
         if (labelRu) {

@@ -3,6 +3,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { SENTRY_DSN } from "./src/lib/sentry-dsn";
 import { redactUnitpayTelemetry } from "./src/lib/unitpay-telemetry";
 
 Sentry.init({
@@ -10,7 +11,7 @@ Sentry.init({
   beforeSendTransaction: redactUnitpayTelemetry,
   beforeSendSpan: redactUnitpayTelemetry,
   beforeBreadcrumb: redactUnitpayTelemetry,
-  dsn: "https://86a03984f55a8270248c230149b1f214@o4508678555041792.ingest.de.sentry.io/4511881817423952",
+  dsn: SENTRY_DSN,
 
   // Define how likely traces are sampled. Adjust this value in production, or use tracesSampler for greater control.
   tracesSampleRate: 1,
