@@ -1,6 +1,6 @@
 import { codapayConfigured } from "~/server/payments/codapay";
 import { reconcileCodapayPayment } from "./codapay";
-import { paypalConfigured } from "~/server/payments/paypal";
+import { isMissingPaypalOrder, paypalConfigured } from "~/server/payments/paypal";
 import { reconcilePaypalOrder } from "./paypal";
 import "server-only";
 
@@ -9,13 +9,16 @@ import { fulfillUnitpayPayment } from "./fulfill";
 
 import * as Sentry from "@sentry/nextjs";
 import { db } from "~/server/db";
-import { failTrybitPayment, failXhubPayment, fulfillTrybitPayment, fulfillXhubPayment, holdCapturedPaymentMismatch, markXhubRefunded } from "./fulfill";
+import { expireMissingPaypalOrder, failTrybitPayment, failXhubPayment, fulfillTrybitPayment, fulfillXhubPayment, holdCapturedPaymentMismatch, markXhubRefunded } from "./fulfill";
 import { findTrybitInvoice, getTrybitInvoice, normalizeTrybitInvoiceId, trybitConfigured, type TrybitInvoiceStatus } from "~/server/payments/trybit";
 import { findXhubPayment, getXhubPayment, xhubConfigured, type XhubPaymentState } from "~/server/payments/xhub";
 import { XHUB_PAYMENT_PROVIDER } from "~/lib/order-status";
 
 /** An abandoned Trybit checkout leaves My eSIMs once this long. A later payment still fulfills. */
 export const TRYBIT_UNPAID_TTL_MS = 12 * 60 * 60 * 1000;
+
+/** A PayPal order PayPal does not know is expired once this old; newer ones may still be paying. */
+export const PAYPAL_MISSING_GRACE_MS = 24 * 60 * 60 * 1000;
 
 function unpaidTrybitExpired(createdAt: Date, now: Date) {
   return now.getTime() - createdAt.getTime() >= TRYBIT_UNPAID_TTL_MS;
@@ -150,7 +153,14 @@ export async function reconcilePendingPayments() {
       } else if (order.paymentProvider === "codapay") {
         if (order.paymentInvoiceId) await reconcileCodapayPayment(order.paymentInvoiceId, order.orderUuid);
       } else if (order.paymentProvider === "paypal") {
-        if (order.paymentInvoiceId) await reconcilePaypalOrder(order.paymentInvoiceId);
+        if (!order.paymentInvoiceId) continue;
+        try {
+          await reconcilePaypalOrder(order.paymentInvoiceId);
+        } catch (error) {
+          const old = now.getTime() - order.createdAt.getTime() >= PAYPAL_MISSING_GRACE_MS;
+          if (!isMissingPaypalOrder(error) || !old) throw error;
+          await expireMissingPaypalOrder(order.orderUuid);
+        }
       } else if (order.paymentProvider === "unitpay") {
         if (!order.paymentInvoiceId) continue;
         const payment = await getUnitpayPayment(order.paymentInvoiceId);

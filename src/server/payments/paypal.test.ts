@@ -1,6 +1,10 @@
 import { rejects } from "node:assert/strict";
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { OrdersController, type Order } from "@paypal/paypal-server-sdk";
+import {
+  ApiError,
+  OrdersController,
+  type Order,
+} from "@paypal/paypal-server-sdk";
 import { createPaypalInvoice, paypalAmountToMinor } from "./paypal";
 import {
   applyVerifiedPaypalOrder,
@@ -9,9 +13,14 @@ import {
 import { fakeDb } from "~/test/fake-db";
 import {
   resetTestState,
+  sentryCaptureException,
   stubEsimAccess,
   esimOrderCallCount,
 } from "~/test/mocks";
+import {
+  PAYPAL_MISSING_GRACE_MS,
+  reconcilePendingPayments,
+} from "~/server/orders/payment-reconciliation";
 import { GET } from "~/app/api/checkout/paypal/return/route";
 
 const getOrder = spyOn(OrdersController.prototype, "getOrder");
@@ -199,4 +208,59 @@ test("cancel return does not capture or mark an order paid", async () => {
   expect(result.headers.get("location")).toContain("failed_payment");
   expect(order.paymentStatus).toBe("pending");
   expect(getOrder).not.toHaveBeenCalled();
+});
+
+function paypalApiError(statusCode: number, name: string) {
+  const error = new ApiError(
+    {
+      request: {
+        method: "GET",
+        url: "https://api-m.paypal.com/v2/checkout/orders/PAYPAL123",
+      },
+      response: { statusCode, headers: {}, body: JSON.stringify({ name }) },
+    },
+    "",
+  );
+  error.result = { name };
+  return error;
+}
+
+test("an old PayPal order PayPal no longer has expires and is never checked again", async () => {
+  const order = seed();
+  order.createdAt = new Date(Date.now() - PAYPAL_MISSING_GRACE_MS);
+  getOrder.mockRejectedValue(paypalApiError(404, "RESOURCE_NOT_FOUND"));
+
+  await reconcilePendingPayments();
+
+  expect(order.paymentStatus).toBe("failed");
+  expect(order.status).toBe("failed");
+  expect(order.failureReason).toBe("expired");
+  expect(order.paymentNextCheckAt.getUTCFullYear()).toBe(9999);
+  expect(sentryCaptureException).not.toHaveBeenCalled();
+
+  await reconcilePendingPayments();
+  expect(getOrder).toHaveBeenCalledTimes(1);
+});
+
+test("a fresh missing PayPal order stays pending and reports a readable error", async () => {
+  const order = seed();
+  getOrder.mockRejectedValue(paypalApiError(404, "RESOURCE_NOT_FOUND"));
+
+  await reconcilePendingPayments();
+
+  expect(order.paymentStatus).toBe("pending");
+  const [error] = sentryCaptureException.mock.calls[0]!;
+  expect((error as Error).message).toBe("PayPal 404 RESOURCE_NOT_FOUND");
+});
+
+test("other PayPal errors never expire an order", async () => {
+  const order = seed();
+  order.createdAt = new Date(Date.now() - PAYPAL_MISSING_GRACE_MS);
+  getOrder.mockRejectedValue(paypalApiError(500, "INTERNAL_SERVER_ERROR"));
+
+  await reconcilePendingPayments();
+
+  expect(order.paymentStatus).toBe("pending");
+  const [error] = sentryCaptureException.mock.calls[0]!;
+  expect((error as Error).message).toBe("PayPal 500 INTERNAL_SERVER_ERROR");
 });

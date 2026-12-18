@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  ApiError,
   Client,
   Environment,
   OrdersController,
@@ -39,6 +40,35 @@ function paypalClient() {
   }));
 }
 
+/** PayPal SDK errors have an empty message; status and reason live elsewhere. */
+export class PaypalRequestError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly issue: string,
+    options: ErrorOptions,
+  ) {
+    super(`PayPal ${statusCode} ${issue}`, options);
+    this.name = "PaypalRequestError";
+  }
+}
+
+async function paypalRequest<T>(request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    const result = error.result as { name?: unknown } | undefined;
+    const issue =
+      typeof result?.name === "string" ? result.name : "request_failed";
+    throw new PaypalRequestError(error.statusCode, issue, { cause: error });
+  }
+}
+
+/** PayPal no longer has this order: never created there, or discarded unpaid. */
+export function isMissingPaypalOrder(error: unknown) {
+  return error instanceof PaypalRequestError && error.statusCode === 404;
+}
+
 export function paypalAmountToMinor(value: string) {
   if (!/^\d+(\.\d{1,2})?$/.test(value))
     throw new Error("Invalid PayPal amount");
@@ -53,45 +83,47 @@ export async function createPaypalInvoice(input: {
   locale?: string;
 }) {
   if (input.amount <= 0n) throw new Error("Invalid PayPal amount");
-  const { result } = await new OrdersController(paypalClient()).createOrder({
-    paypalRequestId: input.orderId,
-    body: {
-      intent: CheckoutPaymentIntent.Capture,
-      purchaseUnits: [
-        {
-          customId: input.orderId,
-          invoiceId: input.orderId,
-          amount: {
-            currencyCode: "USD",
-            value: `${input.amount / 100n}.${String(input.amount % 100n).padStart(2, "0")}`,
+  const { result } = await paypalRequest(() =>
+    new OrdersController(paypalClient()).createOrder({
+      paypalRequestId: input.orderId,
+      body: {
+        intent: CheckoutPaymentIntent.Capture,
+        purchaseUnits: [
+          {
+            customId: input.orderId,
+            invoiceId: input.orderId,
+            amount: {
+              currencyCode: "USD",
+              value: `${input.amount / 100n}.${String(input.amount % 100n).padStart(2, "0")}`,
+            },
           },
-        },
-      ],
-      paymentSource: {
-        paypal: {
-          experienceContext: {
-            shippingPreference:
-              PaypalWalletContextShippingPreference.NoShipping,
-            userAction: PaypalExperienceUserAction.PayNow,
-            returnUrl: apiPublicUrl(
-              withReturnChannel(
-                "/checkout/paypal/return",
-                input.channel,
-                input.locale,
+        ],
+        paymentSource: {
+          paypal: {
+            experienceContext: {
+              shippingPreference:
+                PaypalWalletContextShippingPreference.NoShipping,
+              userAction: PaypalExperienceUserAction.PayNow,
+              returnUrl: apiPublicUrl(
+                withReturnChannel(
+                  "/checkout/paypal/return",
+                  input.channel,
+                  input.locale,
+                ),
               ),
-            ),
-            cancelUrl: apiPublicUrl(
-              withReturnChannel(
-                "/checkout/paypal/return?status=fail",
-                input.channel,
-                input.locale,
+              cancelUrl: apiPublicUrl(
+                withReturnChannel(
+                  "/checkout/paypal/return?status=fail",
+                  input.channel,
+                  input.locale,
+                ),
               ),
-            ),
+            },
           },
         },
       },
-    },
-  });
+    }),
+  );
   const link = result.links?.find(
     (link) => link.rel === "payer-action" || link.rel === "approve",
   )?.href;
@@ -138,18 +170,20 @@ export const paypalOrderSchema = z.object({
 export type PaypalOrder = z.infer<typeof paypalOrderSchema>;
 
 export async function getPaypalOrder(id: string) {
-  const { result } = await new OrdersController(paypalClient()).getOrder({
-    id,
-  });
+  const { result } = await paypalRequest(() =>
+    new OrdersController(paypalClient()).getOrder({ id }),
+  );
   return paypalOrderSchema.parse(result);
 }
 
 export async function capturePaypalOrder(id: string) {
-  const { result } = await new OrdersController(paypalClient()).captureOrder({
-    id,
-    paypalRequestId: `capture-${id}`,
-    prefer: "return=representation",
-  });
+  const { result } = await paypalRequest(() =>
+    new OrdersController(paypalClient()).captureOrder({
+      id,
+      paypalRequestId: `capture-${id}`,
+      prefer: "return=representation",
+    }),
+  );
   return paypalOrderSchema.parse(result);
 }
 

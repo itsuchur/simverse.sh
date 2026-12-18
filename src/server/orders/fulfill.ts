@@ -1018,7 +1018,11 @@ function usdAmountToCents(amount: string) {
   return BigInt(Math.round(value * 100));
 }
 
-async function failPendingPayment(orderUuid: string, provider: string) {
+async function failPendingPayment(
+  orderUuid: string,
+  provider: string,
+  failureReason: "payment_failed" | "expired" = "payment_failed",
+) {
   await db.order.updateMany({
     where: {
       orderUuid,
@@ -1029,7 +1033,7 @@ async function failPendingPayment(orderUuid: string, provider: string) {
     data: {
       status: orderStatus.failed,
       paymentStatus: paymentStatus.failed,
-      failureReason: "payment_failed",
+      failureReason,
     },
   });
 }
@@ -1681,6 +1685,25 @@ export async function fulfillCodapayPayment(input: { orderUuid: string; transact
   await fulfillPayment({ provider: CODAPAY_PAYMENT_PROVIDER, orderUuid: input.orderUuid, chargeId: input.transactionId,
     validate: (order) => order.currency === "USD" && order.priceAmount === input.amount });
 }
+/** Far enough ahead that payment reconciliation never picks the order again. */
+const NEVER_CHECK_AGAIN = new Date("9999-12-31T00:00:00Z");
+
+/**
+ * PayPal has no such order: it was made in another PayPal environment or
+ * discarded unpaid, so it can never be paid. Expire it and stop checking.
+ */
+export async function expireMissingPaypalOrder(orderUuid: string) {
+  await failPendingPayment(orderUuid, PAYPAL_PAYMENT_PROVIDER, "expired");
+  await db.order.updateMany({
+    where: {
+      orderUuid,
+      paymentProvider: PAYPAL_PAYMENT_PROVIDER,
+      paymentChargeId: null,
+    },
+    data: { paymentNextCheckAt: NEVER_CHECK_AGAIN },
+  });
+}
+
 export async function failCodapayPayment(orderUuid: string) {
   await failPendingPayment(orderUuid, CODAPAY_PAYMENT_PROVIDER);
 }
