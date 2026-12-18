@@ -4,29 +4,33 @@ import { useEffect } from "react";
 
 import { initPosthog, isPosthogEnabled, posthog } from "~/lib/posthog/browser";
 
+/**
+ * Ties the browser to the signed-in buyer. `distinctId` matches the id server
+ * events use (`telegramId ?? userId`), so `order_paid` joins the same person.
+ */
 export function PostHogIdentify({
-  telegramId,
+  distinctId,
   languageCode,
   isPremium,
   fingerprint,
 }: {
-  telegramId: string | null;
+  distinctId: string;
   languageCode: string | null;
   isPremium: boolean;
   fingerprint: string | null;
 }) {
   useEffect(() => {
-    if (!isPosthogEnabled() || !telegramId) {
+    if (!isPosthogEnabled()) {
       return;
     }
 
     initPosthog();
-    posthog.identify(telegramId, {
+    posthog.identify(distinctId, {
       languageCode: languageCode ?? undefined,
       isPremium,
       fingerprint: fingerprint ?? undefined,
     });
-  }, [telegramId, languageCode, isPremium, fingerprint]);
+  }, [distinctId, languageCode, isPremium, fingerprint]);
 
   return null;
 }

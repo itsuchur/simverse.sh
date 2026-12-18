@@ -3,6 +3,7 @@
 import posthog from "posthog-js";
 
 import { env } from "~/env";
+import type { CheckoutChannel } from "~/lib/checkout-channel";
 
 const ingestHost = "/ingest";
 
@@ -10,6 +11,15 @@ let initialized = false;
 
 export function isPosthogEnabled() {
   return Boolean(env.NEXT_PUBLIC_POSTHOG_KEY);
+}
+
+/** Every later event carries `channel`, so web and Mini App funnels split. */
+export function setAnalyticsChannel(channel: CheckoutChannel) {
+  initPosthog();
+  if (!initialized) {
+    return;
+  }
+  posthog.register({ channel });
 }
 
 export function initPosthog() {

@@ -10,10 +10,10 @@ import { AcquisitionTracker } from "./_components/acquisition-tracker";
 import { AuthGate } from "./_components/auth-gate";
 import { FingerprintCollector } from "./_components/fingerprint-collector";
 import { MiniAppChrome } from "./_components/mini-app-chrome";
-import { PostHogIdentify } from "./_components/posthog-identify";
-import { PostHogPageView } from "./_components/posthog-page-view";
-import { PostHogProvider } from "./_components/posthog-provider";
 import { StartParamRouter } from "./_components/start-param-router";
+import { PostHogIdentify } from "~/components/analytics/posthog-identify";
+import { PostHogPageView } from "~/components/analytics/posthog-page-view";
+import { PostHogProvider } from "~/components/analytics/posthog-provider";
 import { getSession } from "~/server/better-auth/server";
 import { redirectToPreferredLocale } from "~/server/preferred-locale";
 
@@ -45,13 +45,13 @@ export default async function MiniAppLayout({
   return (
     <NextIntlClientProvider messages={messages}>
       <PostHogProvider>
-        <PostHogPageView />
+        <PostHogPageView channel="miniapp" />
         <MiniAppChrome showNav={Boolean(session)}>
           {session ? children : <AuthGate />}
           {session ? <StartParamRouter /> : null}
-          {session ? (
+          {session?.user.telegramId ? (
             <PostHogIdentify
-              telegramId={session.user.telegramId ?? null}
+              distinctId={session.user.telegramId}
               languageCode={session.user.languageCode ?? null}
               isPremium={Boolean(session.user.isPremium)}
               fingerprint={session.user.fingerprint ?? null}
