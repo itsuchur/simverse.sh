@@ -20,7 +20,7 @@ export default async function CheckoutPage({
 
   return (
     <CheckoutScreen
-      session={session}
+      buyer={{ kind: "signedIn", session }}
       channel="miniapp"
       catalogHref={await miniappPathForRequest("/")}
       myEsimsHref={await miniappPathForRequest("/myesim")}

@@ -26,6 +26,17 @@ export function sortPlans(packages: readonly CatalogPackage[]) {
   );
 }
 
+/** Plans under one heading per validity, shortest first; smallest data first inside. */
+export function groupPlansByValidity(packages: readonly CatalogPackage[]) {
+  const groups: { duration: number; packages: CatalogPackage[] }[] = [];
+  for (const pkg of sortPlans(packages)) {
+    const last = groups.at(-1);
+    if (last?.duration === pkg.duration) last.packages.push(pkg);
+    else groups.push({ duration: pkg.duration, packages: [pkg] });
+  }
+  return groups;
+}
+
 function regionTitle(
   group: { regionLabel: string; regionLabelRu?: string },
   locale: string,
@@ -77,19 +88,4 @@ export function countriesWithPlans(
   catalog: CatalogByScope,
 ): PopularCountryPackages[] {
   return catalog.local.filter((group) => group.packages.length > 0);
-}
-
-export function findCatalogPackage(
-  catalog: CatalogByScope,
-  packageCode: string,
-): CatalogPackage | undefined {
-  for (const group of catalog.local) {
-    const pkg = group.packages.find((p) => p.packageCode === packageCode);
-    if (pkg) return pkg;
-  }
-  for (const group of catalog.regional) {
-    const pkg = group.packages.find((p) => p.packageCode === packageCode);
-    if (pkg) return pkg;
-  }
-  return catalog.global.find((pkg) => pkg.packageCode === packageCode);
 }

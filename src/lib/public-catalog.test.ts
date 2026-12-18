@@ -3,8 +3,8 @@ import { describe, expect, test } from "bun:test";
 import type { CatalogPackage } from "~/server/suppliers/esimaccess/catalog-types";
 
 import {
-  findCatalogPackage,
   formatVolume,
+  groupPlansByValidity,
   plansCoveringCountry,
   sortPlans,
 } from "./public-catalog";
@@ -64,6 +64,24 @@ describe("public catalog helpers", () => {
     expect(sorted.map((p) => p.packageCode)).toEqual(["A", "C", "B"]);
   });
 
+  test("groups plans under each validity, shortest first", () => {
+    const groups = groupPlansByValidity([
+      pkg("C", "TR", 30, 3 * 1024 ** 3),
+      pkg("A", "TR", 1, 2 * 1024 ** 3),
+      pkg("D", "TR", 30, 1024 ** 3),
+      pkg("B", "TR", 1, 1024 ** 3),
+    ]);
+    expect(
+      groups.map((group) => ({
+        duration: group.duration,
+        codes: group.packages.map((p) => p.packageCode),
+      })),
+    ).toEqual([
+      { duration: 1, codes: ["B", "A"] },
+      { duration: 30, codes: ["D", "C"] },
+    ]);
+  });
+
   test("lists regional and global plans that include a country", () => {
     const groups = plansCoveringCountry(catalog, "TR", "ru", "Global");
     expect(
@@ -72,11 +90,5 @@ describe("public catalog helpers", () => {
       ["Европа", ["EU-1"]],
       ["Global", ["GL-1"]],
     ]);
-  });
-
-  test("finds a package in any scope", () => {
-    expect(findCatalogPackage(catalog, "EU-2")?.location).toBe("DE,FR");
-    expect(findCatalogPackage(catalog, "GL-1")?.packageCode).toBe("GL-1");
-    expect(findCatalogPackage(catalog, "nope")).toBeUndefined();
   });
 });

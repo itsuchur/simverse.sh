@@ -36,6 +36,23 @@ void mock.module("~/i18n/navigation", () => ({
 void mock.module("~/lib/posthog/browser", () => ({
   captureAppEvent: () => undefined,
 }));
+void mock.module(
+  "~/app/[locale]/(store)/_components/checkout-sign-in-dialog",
+  () => ({
+    CheckoutSignInDialog: ({
+      open,
+      onSignedIn,
+    }: {
+      open: boolean;
+      onSignedIn: () => void;
+    }) =>
+      open ? (
+        <button type="button" onClick={onSignedIn}>
+          Finish sign-in
+        </button>
+      ) : null,
+  }),
+);
 
 const { cleanup, fireEvent, render, screen, waitFor } =
   await import("@testing-library/react");
@@ -66,6 +83,93 @@ const plan = {
   name: "United States 1GB",
   isUnlimited: false,
 };
+
+const signIn = {
+  botUsername: "simverse_bot",
+  emailSignIn: true,
+  deletedAccount: false,
+};
+
+function renderGuestCheckout() {
+  return render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <CheckoutView
+        channel="miniapp"
+        catalogHref="/esim"
+        myEsimsHref="/account"
+        plan={plan}
+        cartRevision={null}
+        signIn={signIn}
+        supportTopUpType={1}
+        networkCoverage={[]}
+      />
+    </NextIntlClientProvider>,
+  );
+}
+
+function requestUrl(input: RequestInfo | URL) {
+  return typeof input === "string"
+    ? input
+    : input instanceof URL
+      ? input.toString()
+      : input.url;
+}
+
+test("a guest signs in at Pay, then the package is carted and paid", async () => {
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    calls.push({
+      url,
+      method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    });
+    if (url === "/api/cart") return Response.json({ revision: "rev-1" });
+    if (url === "/api/checkout/paypal")
+      return Response.json({
+        invoiceUrl: "https://pay.example/inv",
+        orderUuid: "order-1",
+      });
+    return Response.json({ paymentStatus: "pending" });
+  }) as typeof fetch;
+
+  try {
+    renderGuestCheckout();
+    expect(screen.queryByRole("button", { name: "Finish sign-in" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /PayPal/ }));
+    expect(calls).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+    await screen.findByText("Waiting for payment");
+
+    expect(calls.slice(0, 2)).toEqual([
+      {
+        url: "/api/cart",
+        method: "PUT",
+        body: { packageCode: "PKG" },
+      },
+      {
+        url: "/api/checkout/paypal",
+        method: "POST",
+        body: { cartRevision: "rev-1", locale: "en", channel: "miniapp" },
+      },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a guest asking for a promo code signs in first", () => {
+  renderGuestCheckout();
+  const toggle = document.querySelector('input[type="checkbox"]');
+  if (!toggle) throw new Error("promo checkbox missing");
+  fireEvent.click(toggle);
+
+  expect(screen.getByRole("button", { name: "Finish sign-in" })).toBeTruthy();
+  expect(screen.queryByLabelText("Promo code")).toBeNull();
+});
 
 function renderCheckout(
   initialPayment: { orderUuid: string; invoiceUrl: string } | null = null,

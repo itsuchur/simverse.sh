@@ -14,7 +14,7 @@ import { getStoreCatalog } from "~/server/suppliers/esimaccess/packages";
 
 import { CountryDirectory } from "../_components/country-directory";
 import { FlagBadge } from "../_components/flag-badge";
-import { PlanTable } from "../_components/plan-table";
+import { PlanList } from "../_components/plan-list";
 import { PurchaseNotes } from "../_components/purchase-notes";
 
 export const dynamic = "force-dynamic";
@@ -122,8 +122,8 @@ export default async function EsimCatalogPage() {
                     aria-hidden
                   />
                 </summary>
-                <div className="px-2 pb-2">
-                  <PlanTable packages={group.packages} />
+                <div className="px-4 pt-2 pb-5">
+                  <PlanList packages={group.packages} />
                 </div>
               </details>
             ))}
@@ -136,7 +136,7 @@ export default async function EsimCatalogPage() {
           <h2 id="global" className="text-2xl font-extrabold tracking-tight sm:text-3xl">
             {t("globalHeading")}
           </h2>
-          <PlanTable packages={catalog.global} />
+          <PlanList packages={catalog.global} />
         </section>
       ) : null}
     </main>

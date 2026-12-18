@@ -19,6 +19,17 @@ import { openExternalLink } from "~/lib/telegram-webapp";
 import type { CheckoutChannel } from "~/lib/checkout-channel";
 import { CoverageList } from "../_components/coverage-list";
 import type { CatalogCoverage } from "~/server/suppliers/esimaccess/catalog-types";
+import { CheckoutSignInDialog } from "~/app/[locale]/(store)/_components/checkout-sign-in-dialog";
+import type { WebSignInConfig } from "~/app/[locale]/(store)/_components/web-auth-gate";
+
+type PayChoice = {
+  method: "sbp" | "paypal";
+  path: string;
+  paymentMethod?: "card" | "sbp";
+};
+
+/** What a guest was doing when sign-in was asked for. */
+type SignInIntent = { kind: "pay"; choice: PayChoice } | { kind: "promo" };
 
 async function checkoutHeaders() {
   const headers: Record<string, string> = {};
@@ -148,12 +159,16 @@ export function CheckoutView({
   channel,
   catalogHref,
   myEsimsHref,
+  signIn,
 }: {
   channel: CheckoutChannel;
   catalogHref: string;
   myEsimsHref: string;
   plan: CartPlan;
-  cartRevision: string;
+  /** Null for a website guest: the cart is filled after sign-in. */
+  cartRevision: string | null;
+  /** Required when `cartRevision` is null. */
+  signIn?: WebSignInConfig;
   supportTopUpType: number | undefined;
   networkCoverage: CatalogCoverage[];
   initialPayment?: { orderUuid: string; invoiceUrl: string } | null;
@@ -178,8 +193,12 @@ export function CheckoutView({
     priceRub: number;
     priceUsd: number;
   } | null>(null);
+  const [signInFor, setSignInFor] = useState<SignInIntent | null>(null);
+  /** A guest who signed in here; their cart is filled at each pay attempt. */
+  const [signedInHere, setSignedInHere] = useState(false);
   const invoiceRequested = useRef(false);
   const controlsLocked = leaving || paying || payment !== null || applyingPromo;
+  const isGuest = cartRevision === null && !signedInHere;
 
   function promoMessage(code: string) {
     switch (code) {
@@ -270,10 +289,50 @@ export function CheckoutView({
     else openExternalLink(url);
   }
 
-  function pay(
-    method: "sbp" | "paypal",
-    path: string,
-    paymentMethod?: "card" | "sbp",
+  /** A guest just signed in: put the package in their cart. */
+  async function fillCart() {
+    const response = await fetch("/api/cart", {
+      method: "PUT",
+      credentials: "include",
+      headers: {
+        ...(await checkoutHeaders()),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ packageCode: plan.packageCode }),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      revision?: string;
+    };
+    if (!response.ok || !body.revision) throw new Error("cart_failed");
+    return body.revision;
+  }
+
+  function pay(choice: PayChoice) {
+    if (isGuest) {
+      captureAppEvent("signin_started", {
+        method: choice.method,
+        packageCode: plan.packageCode,
+      });
+      setSignInFor({ kind: "pay", choice });
+      return;
+    }
+    startPayment(choice, cartRevision);
+  }
+
+  function onSignedIn() {
+    const intent = signInFor;
+    setSignInFor(null);
+    setSignedInHere(true);
+    captureAppEvent("signin_completed", { packageCode: plan.packageCode });
+    if (intent?.kind === "pay") startPayment(intent.choice, null);
+    // The server now renders the signed-in checkout, where promo codes work.
+    else router.refresh();
+  }
+
+  /** `revision` null means a guest who just signed in and has no cart yet. */
+  function startPayment(
+    { method, path, paymentMethod }: PayChoice,
+    revision: string | null,
   ) {
     const promoCode = acceptedPromo?.code;
     if (invoiceRequested.current || payment) return;
@@ -284,14 +343,10 @@ export function CheckoutView({
       method,
       packageCode: plan.packageCode,
     });
-    void requestInvoice(
-      path,
-      cartRevision,
-      locale,
-      channel,
-      promoCode,
-      paymentMethod,
-    )
+    void (revision === null ? fillCart() : Promise.resolve(revision))
+      .then((cart) =>
+        requestInvoice(path, cart, locale, channel, promoCode, paymentMethod),
+      )
       .then((invoice) => {
         captureAppEvent("checkout_invoice_opened", {
           method,
@@ -327,8 +382,10 @@ export function CheckoutView({
       priceUsd: plan.price,
       priceRub: plan.price_rub,
       priceStars: plan.price_stars,
+      signedIn: cartRevision !== null,
     });
   }, [
+    cartRevision,
     plan.packageCode,
     plan.country,
     plan.data_gb,
@@ -406,7 +463,7 @@ export function CheckoutView({
             void (async () => {
               setLeaving(true);
               try {
-                if (!payment)
+                if (!payment && !isGuest)
                   await fetch("/api/cart", {
                     method: "DELETE",
                     credentials: "include",
@@ -530,6 +587,10 @@ export function CheckoutView({
                 checked={wantsPromo}
                 disabled={controlsLocked}
                 onCheckedChange={(checked) => {
+                  if (checked === true && isGuest) {
+                    setSignInFor({ kind: "promo" });
+                    return;
+                  }
                   if (checked === true) {
                     setWantsPromo(true);
                     return;
@@ -610,7 +671,13 @@ export function CheckoutView({
               size="lg"
               className="h-12 w-full border border-emerald-900 bg-emerald-700 text-lg text-white hover:bg-emerald-800"
               disabled={controlsLocked}
-              onClick={() => pay("sbp", "/api/checkout/sbp", "sbp")}
+              onClick={() =>
+                pay({
+                  method: "sbp",
+                  path: "/api/checkout/sbp",
+                  paymentMethod: "sbp",
+                })
+              }
             >
               <Image
                 src="/SBP.svg"
@@ -629,7 +696,9 @@ export function CheckoutView({
             variant="outline"
             className="h-12 w-full text-lg"
             disabled={controlsLocked}
-            onClick={() => pay("paypal", "/api/checkout/paypal")}
+            onClick={() =>
+              pay({ method: "paypal", path: "/api/checkout/paypal" })
+            }
           >
             <Image
               src="/paypal.svg"
@@ -643,6 +712,16 @@ export function CheckoutView({
           </Button>
         </div>
       )}
+      {signIn ? (
+        <CheckoutSignInDialog
+          open={signInFor !== null}
+          onOpenChange={(open) => {
+            if (!open) setSignInFor(null);
+          }}
+          config={signIn}
+          onSignedIn={onSignedIn}
+        />
+      ) : null}
     </main>
   );
 }

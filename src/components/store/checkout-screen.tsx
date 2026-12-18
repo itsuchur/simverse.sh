@@ -6,9 +6,11 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { CheckoutView } from "~/app/[locale]/app/checkout/checkout-view";
 import { buttonVariants } from "~/components/ui/button";
 import { Link, redirect } from "~/i18n/navigation";
+import type { WebSignInConfig } from "~/app/[locale]/(store)/_components/web-auth-gate";
+import type { CartPlan } from "~/lib/cart-plan";
 import type { CheckoutChannel } from "~/lib/checkout-channel";
 import type { Session } from "~/server/better-auth/config";
-import { getCartSnapshot } from "~/server/cart";
+import { cartPlanFromPackage, getCartSnapshot } from "~/server/cart";
 import { db } from "~/server/db";
 import { isSalesActive } from "~/server/sales";
 import { checkBalance } from "~/server/suppliers/esimaccess/balance-check";
@@ -41,14 +43,73 @@ function CheckoutNotice({
   );
 }
 
+/**
+ * Who is checking out: a signed-in buyer pays for their cart; a website
+ * visitor sees the chosen package and signs in only when they press Pay.
+ */
+export type CheckoutBuyer =
+  | { kind: "signedIn"; session: Session }
+  | { kind: "guest"; packageCode: string; signIn: WebSignInConfig };
+
+type CheckoutCart = {
+  plan: CartPlan;
+  /** Null until a guest signs in and the package goes into their cart. */
+  revision: string | null;
+  initialPayment: { orderUuid: string; invoiceUrl: string } | null;
+};
+
+async function loadCart(
+  buyer: CheckoutBuyer,
+  myEsimsHref: string,
+  locale: Awaited<ReturnType<typeof getLocale>>,
+): Promise<CheckoutCart | null> {
+  if (buyer.kind === "guest") {
+    const found = await getEsimAccessPackageByCode(buyer.packageCode);
+    if (!found) return null;
+    return {
+      plan: cartPlanFromPackage(found.pkg, found.meta.usdRubRate),
+      revision: null,
+      initialPayment: null,
+    };
+  }
+
+  const userId = buyer.session.user.id;
+  const cart = await getCartSnapshot(userId);
+  if (!cart?.plan || !cart.revision) return null;
+
+  const existingPayment = await db.order.findFirst({
+    where: {
+      userId,
+      cartRevision: cart.revision,
+      paymentInvoiceUrl: { not: null },
+      topupOfOrderId: null,
+    },
+    orderBy: { createdAt: "desc" },
+    select: { orderUuid: true, paymentInvoiceUrl: true, paymentStatus: true },
+  });
+  if (existingPayment?.paymentStatus === "paid") {
+    redirect({ href: myEsimsHref, locale });
+  }
+  return {
+    plan: cart.plan,
+    revision: cart.revision,
+    initialPayment: existingPayment?.paymentInvoiceUrl
+      ? {
+          orderUuid: existingPayment.orderUuid,
+          invoiceUrl: existingPayment.paymentInvoiceUrl,
+        }
+      : null,
+  };
+}
+
 /** Cart checkout shared by the Mini App and the website. */
 export async function CheckoutScreen({
-  session,
+  buyer,
   channel,
   catalogHref,
   myEsimsHref,
 }: {
-  session: Session;
+  buyer: CheckoutBuyer;
   channel: CheckoutChannel;
   catalogHref: string;
   myEsimsHref: string;
@@ -66,10 +127,8 @@ export async function CheckoutScreen({
     );
   }
 
-  const cart = await getCartSnapshot(session.user.id);
-
-  const plan = cart?.plan;
-  if (!plan || !cart?.revision) {
+  const cart = await loadCart(buyer, myEsimsHref, locale);
+  if (!cart) {
     return (
       <CheckoutNotice
         message={t("empty")}
@@ -78,26 +137,7 @@ export async function CheckoutScreen({
       />
     );
   }
-
-  const existingPayment = await db.order.findFirst({
-    where: {
-      userId: session.user.id,
-      cartRevision: cart.revision,
-      paymentInvoiceUrl: { not: null },
-      topupOfOrderId: null,
-    },
-    orderBy: { createdAt: "desc" },
-    select: { orderUuid: true, paymentInvoiceUrl: true, paymentStatus: true },
-  });
-  if (existingPayment?.paymentStatus === "paid") {
-    redirect({ href: myEsimsHref, locale });
-  }
-  const initialPayment = existingPayment?.paymentInvoiceUrl
-    ? {
-        orderUuid: existingPayment.orderUuid,
-        invoiceUrl: existingPayment.paymentInvoiceUrl,
-      }
-    : null;
+  const { plan, initialPayment } = cart;
 
   let hasBalance = initialPayment !== null;
   try {
@@ -136,13 +176,14 @@ export async function CheckoutScreen({
   const catalog = await getEsimAccessPackageByCode(plan.packageCode);
   return (
     <CheckoutView
-      key={cart.revision}
+      key={cart.revision ?? "guest"}
       channel={channel}
       catalogHref={catalogHref}
       myEsimsHref={myEsimsHref}
       initialPayment={initialPayment}
       plan={plan}
       cartRevision={cart.revision}
+      signIn={buyer.kind === "guest" ? buyer.signIn : undefined}
       supportTopUpType={catalog?.pkg.supportTopUpType}
       networkCoverage={extractCoverage(
         catalog?.pkg.locationNetworkList,

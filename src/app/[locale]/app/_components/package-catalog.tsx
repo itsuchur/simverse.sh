@@ -31,6 +31,7 @@ import {
   catalogPriceAmount,
   lowestCatalogPrice,
 } from "~/lib/catalog-price";
+import { groupPlansByValidity } from "~/lib/public-catalog";
 import { cn } from "~/lib/utils";
 import type {
   CatalogPackage,
@@ -80,23 +81,6 @@ function filterRegionGroups(
       packages: group.packages.filter((pkg) => codes.has(pkg.packageCode)),
     }))
     .filter((group) => group.packages.length > 0);
-}
-
-function groupPackagesByDuration(packages: CatalogPackage[]) {
-  const byDuration = new Map<number, CatalogPackage[]>();
-
-  for (const pkg of packages) {
-    const list = byDuration.get(pkg.duration) ?? [];
-    list.push(pkg);
-    byDuration.set(pkg.duration, list);
-  }
-
-  return [...byDuration.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([duration, pkgs]) => ({
-      duration,
-      packages: [...pkgs].sort((a, b) => a.volume - b.volume),
-    }));
 }
 
 function NoMatches() {
@@ -155,7 +139,7 @@ function DestinationDialog({ group }: { group: DestinationGroup }) {
   const isMultiCountry = coveragePackages.some(
     (pkg) => pkg.location.split(",").filter((code) => code.trim()).length > 1,
   );
-  const durationGroups = groupPackagesByDuration(group.packages);
+  const durationGroups = groupPlansByValidity(group.packages);
   const fromPrice = lowestCatalogPrice(group.packages, locale);
   const priceFormat = catalogNumberFormatOptions(locale);
 

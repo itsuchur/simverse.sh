@@ -14,7 +14,7 @@ import { countriesWithPlans, plansCoveringCountry } from "~/lib/public-catalog";
 import { getStoreCatalog } from "~/server/suppliers/esimaccess/packages";
 
 import { FlagBadge } from "../../_components/flag-badge";
-import { PlanTable } from "../../_components/plan-table";
+import { PlanList } from "../../_components/plan-list";
 import { PurchaseNotes } from "../../_components/purchase-notes";
 
 export const dynamic = "force-dynamic";
@@ -66,7 +66,7 @@ export default async function CountryPlansPage({ params }: Props) {
   );
 
   return (
-    <main className="space-y-12">
+    <main className="mx-auto w-full max-w-2xl space-y-10">
       <Link
         href="/esim"
         className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-base font-medium"
@@ -82,23 +82,14 @@ export default async function CountryPlansPage({ params }: Props) {
             {t("countryTitle", { country: group.countryName })}
           </h1>
         </div>
-        <p className="text-muted-foreground max-w-3xl text-lg leading-8 sm:text-xl sm:leading-9">
+        <p className="text-muted-foreground text-lg leading-8">
           {t("countryIntro", { country: group.countryName })}
         </p>
-        <PurchaseNotes />
       </header>
 
-      <section aria-labelledby="local-plans" className="space-y-6">
-        <h2 id="local-plans" className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-          {t("localPlansHeading", { country: group.countryName })}
-        </h2>
-        <PlanTable packages={group.packages} />
-      </section>
+      <hr className="border-border" />
 
-      <section aria-labelledby="networks" className="space-y-4">
-        <h2 id="networks" className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-          {t("networksHeading")}
-        </h2>
+      <section aria-label={t("networksHeading")}>
         <CoverageList
           packages={group.packages}
           locale={locale}
@@ -106,9 +97,17 @@ export default async function CountryPlansPage({ params }: Props) {
         />
       </section>
 
+      <section aria-labelledby="local-plans" className="space-y-6">
+        <h2 id="local-plans" className="text-xl font-bold sm:text-2xl">
+          {tCatalog("choosePackage")}
+        </h2>
+        <PlanList packages={group.packages} />
+        <PurchaseNotes />
+      </section>
+
       {covering.length > 0 ? (
-        <section aria-labelledby="covering" className="space-y-6">
-          <h2 id="covering" className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+        <section aria-labelledby="covering" className="space-y-4">
+          <h2 id="covering" className="text-xl font-bold sm:text-2xl">
             {t("coveringPlansHeading", { country: group.countryName })}
           </h2>
           <div className="space-y-3">
@@ -124,8 +123,8 @@ export default async function CountryPlansPage({ params }: Props) {
                     aria-hidden
                   />
                 </summary>
-                <div className="px-2 pb-2">
-                  <PlanTable packages={plans.packages} />
+                <div className="px-4 pt-2 pb-5">
+                  <PlanList packages={plans.packages} />
                 </div>
               </details>
             ))}
